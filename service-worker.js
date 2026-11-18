@@ -1,5 +1,5 @@
 
-const CACHE_NAME = "sprachhero-cache-v20";
+const CACHE_NAME = "sprachhero-cache-v21";
 const APP_BASE_URL = new URL("./", self.registration.scope);
 
 const FILES_TO_CACHE = [

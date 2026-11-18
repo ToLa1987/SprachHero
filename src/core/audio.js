@@ -526,17 +526,52 @@ const ENGLISH_SPEECH_EXPANSIONS = {
 const ENGLISH_SPEECH_ABBREVIATIONS =
     /\b(?:sth|sb|smth|smb)\b\.?|\b(?:pl|etc|e\.g|i\.e)\.(?!\w)|\b(?:Mr|Mrs|Ms|Dr)\b\.?|\b[ap]\.m\.(?!\w)|\b(?:AM|PM|TV|DVD|PE|RE|ICT|UK|USA|AD|BC|VAR|DLR|TTS)\b/gi;
 
-function prepareEnglishSpeech(text, onBoundary) {
+const FRENCH_SPEECH_ABBREVIATIONS =
+    /\(\s*(?:fam\.|adj\.\s*inv\.)\s*\)|\b(?:qn|qc)\b(?:\s*\/\s*(?:qn|qc)\b)*(?:\s*\/\s*\+\s*inf\.)?|\+\s*inf\.|\b(?:M|Mme|Mlle)\.(?=\s+\p{Lu})/gu;
+const PORTUGUESE_SPEECH_ABBREVIATIONS = /\bsra?\.(?!\p{L})|\s+[mf]\s+(?:Pl|Sg)\.?\s*$/giu;
+
+function expandEnglish(match) {
+    const abbreviation = match.replace(/\.$/, "");
+    const fullWord = ENGLISH_SPEECH_EXPANSIONS[abbreviation.toLowerCase()];
+    if (!fullWord && !abbreviation.includes(".") && match !== match.toUpperCase()) {
+        return match;
+    }
+    return fullWord ?? abbreviation.replace(/\./g, "").toUpperCase().split("").join(" ");
+}
+
+function expandFrench(match) {
+    if (match.startsWith("(")) return "";
+    if (match.startsWith("+")) return "un infinitif";
+    const titles = { "M.": "Monsieur", "Mme.": "Madame", "Mlle.": "Mademoiselle" };
+    return titles[match] ?? match.split(/\s*\/\s*/).map(part => {
+        if (part === "qn") return "quelqu’un";
+        if (part === "qc") return "quelque chose";
+        return "un infinitif";
+    }).join(" ou ");
+}
+
+function expandPortuguese(match) {
+    const abbreviation = match.toLowerCase();
+    if (abbreviation === "sr.") return "senhor";
+    if (abbreviation === "sra.") return "senhora";
+    return "";
+}
+
+const SPEECH_ABBREVIATIONS = new Map([
+    ["en", [ENGLISH_SPEECH_ABBREVIATIONS, expandEnglish]],
+    ["fr", [FRENCH_SPEECH_ABBREVIATIONS, expandFrench]],
+    ["pt", [PORTUGUESE_SPEECH_ABBREVIATIONS, expandPortuguese]]
+]);
+
+function prepareSpeechText(text, language, onBoundary) {
+    const rules = SPEECH_ABBREVIATIONS.get(language);
+    if (!rules) return { spoken: text, onBoundary };
+    const [abbreviations, expand] = rules;
     const replacements = [];
     let offset = 0;
-    const spoken = text.replace(ENGLISH_SPEECH_ABBREVIATIONS, (match, index) => {
-        const abbreviation = match.replace(/\.$/, "");
-        const key = abbreviation.toLowerCase();
-        const fullWord = ENGLISH_SPEECH_EXPANSIONS[key];
-        if (!fullWord && !abbreviation.includes(".") && match !== match.toUpperCase()) {
-            return match;
-        }
-        const expanded = fullWord ?? abbreviation.replace(/\./g, "").toUpperCase().split("").join(" ");
+    const spoken = text.replace(abbreviations, (match, index) => {
+        const expanded = expand(match);
+        if (expanded === match) return match;
 
         const start = index + offset;
         offset += expanded.length - match.length;
@@ -568,7 +603,7 @@ function prepareEnglishSpeech(text, onBoundary) {
                 }
                 charIndex = event.charIndex - replacement.offset;
             }
-            onBoundary({ name: event.name, charIndex });
+            onBoundary({ name: event.name, charIndex, originalText: true });
         }
     };
 }
@@ -610,9 +645,9 @@ export async function speakAsync(text, lang, options = {}) {
             return;
         }
 
-        const speech = normalizeLanguage(language).split("-")[0] === "en"
-            ? prepareEnglishSpeech(text, options.onBoundary)
-            : { spoken: text, onBoundary: options.onBoundary };
+        const speech = prepareSpeechText(
+            text, normalizeLanguage(language).split("-")[0], options.onBoundary
+        );
         const utter = new SpeechSynthesisUtterance(speech.spoken);
         utter.lang = language;
         utter.rate = options.rate ?? 1.0;

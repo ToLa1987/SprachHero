@@ -1079,6 +1079,17 @@ else if (!isNaN(storedRate) && storedRate >= 0.6 && storedRate <= 1.4) {
 
       clearAllHighlights();
 
+      if (e.originalText && Number.isFinite(e.charIndex)) {
+        const match = spans.findIndex(span =>
+          Number(span.dataset.start) <= e.charIndex && Number(span.dataset.end) > e.charIndex
+        );
+        if (match >= 0) {
+          spans[match].classList.add("highlight-blue");
+          idx = match + 1;
+          return;
+        }
+      }
+
       if (idx < spans.length) {
         spans[idx].classList.add("highlight-blue");
         idx += 1;
@@ -1093,6 +1104,7 @@ else if (!isNaN(storedRate) && storedRate >= 0.6 && storedRate <= 1.4) {
     if (!text) return { frag, spans };
 
     const parts = text.split(/(\s+)/);
+    let offset = 0;
 
     parts.forEach(p => {
       if (p.trim() === "") {
@@ -1101,9 +1113,12 @@ else if (!isNaN(storedRate) && storedRate >= 0.6 && storedRate <= 1.4) {
         const span = document.createElement("span");
         span.textContent = p;
         span.className = "word";
+        span.dataset.start = offset;
+        span.dataset.end = offset + p.length;
         frag.appendChild(span);
         spans.push(span);
       }
+      offset += p.length;
     });
 
     return { frag, spans };
