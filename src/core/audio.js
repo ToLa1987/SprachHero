@@ -40,6 +40,42 @@ export function getAudioRun() {
     return audioRun;
 }
 
+function boostLatinWav(buffer) {
+    const wav = new DataView(buffer);
+    const littleEndian = true;
+    if (wav.byteLength < 12 || wav.getUint32(0) !== 0x52494646 ||
+        wav.getUint32(8) !== 0x57415645) return;
+
+    let pcm16 = false;
+    for (let offset = 12; offset + 8 <= wav.byteLength;) {
+        const chunk = wav.getUint32(offset);
+        const size = wav.getUint32(offset + 4, littleEndian);
+        const start = offset + 8;
+        const end = start + size;
+        if (end > wav.byteLength) return;
+
+        if (chunk === 0x666d7420 && size >= 16) { // fmt
+            pcm16 = wav.getUint16(start, littleEndian) === 1 &&
+                wav.getUint16(start + 14, littleEndian) === 16;
+        } else if (chunk === 0x64617461 && pcm16) { // data
+            let peak = 0;
+            for (let pos = start; pos + 1 < end; pos += 2) {
+                peak = Math.max(peak, Math.abs(wav.getInt16(pos, littleEndian)));
+            }
+            if (!peak) return;
+            // Up to 4.5 dB louder, with 1 dB of peak headroom.
+            const gain = Math.min(1.68, 29200 / peak);
+            if (gain <= 1) return;
+            for (let pos = start; pos + 1 < end; pos += 2) {
+                const sample = wav.getInt16(pos, littleEndian);
+                wav.setInt16(pos, Math.round(sample * gain), littleEndian);
+            }
+            return;
+        }
+        offset = end + (size % 2);
+    }
+}
+
 async function playLatinMedia(url, options) {
     if (!mediaPlayer) return false;
     const controller = new AbortController();
@@ -54,10 +90,11 @@ async function playLatinMedia(url, options) {
     try {
         const response = await fetch(url, { signal: controller.signal });
         if (!response.ok) return false;
-        const clip = await response.blob();
+        const clip = await response.arrayBuffer();
         if (controller.signal.aborted) return true;
 
-        objectUrl = URL.createObjectURL(clip);
+        boostLatinWav(clip);
+        objectUrl = URL.createObjectURL(new Blob([clip], { type: "audio/wav" }));
         return await new Promise(resolve => {
             let startTimeout;
             finish = played => {
