@@ -1,5 +1,5 @@
 
-const CACHE_NAME = "sprachhero-cache-v15";
+const CACHE_NAME = "sprachhero-cache-v17";
 const APP_BASE_URL = new URL("./", self.registration.scope);
 
 const FILES_TO_CACHE = [
@@ -8,6 +8,7 @@ const FILES_TO_CACHE = [
   "manifest.json",
   "app.js",
   "src/core/audio.js",
+  "src/core/latin-audio.js",
   "src/core/navigation.js",
   "src/core/storage.js",
   "src/core/storage_words.js",
@@ -127,6 +128,25 @@ self.addEventListener("fetch", event => {
     requestUrl.origin !== APP_BASE_URL.origin ||
     !requestUrl.pathname.startsWith(APP_BASE_URL.pathname)
   ) {
+    return;
+  }
+
+  const latinAudioPath = new URL("assets/audio/latin/", APP_BASE_URL).pathname;
+  if (requestUrl.pathname.startsWith(latinAudioPath)) {
+    event.respondWith((async () => {
+      const cache = await caches.open(CACHE_NAME);
+      const cached = await cache.match(request);
+      if (cached) return cached;
+      const response = await fetch(request);
+      if (response.ok && response.status === 200) {
+        try {
+          await cache.put(request, response.clone());
+        } catch (error) {
+          console.warn("Latein-Audio konnte nicht offline gespeichert werden:", error);
+        }
+      }
+      return response;
+    })());
     return;
   }
 

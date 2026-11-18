@@ -9,6 +9,7 @@ import {
   getGlobal
 } from "../core/storage.js";
 
+import { getLangCodeForLanguage, speakSequence, stopSpeaking } from "../core/audio.js";
 import { navigate } from "../core/navigation.js";
 
 // =========================================================
@@ -260,11 +261,14 @@ async function internalRender() {
   `;
 
   const overlay = document.getElementById("lp-details-overlay");
-  overlay.onclick = e => {
-    if (e.target === overlay) overlay.classList.remove("open");
-  };
-  document.getElementById("lp-details-close").onclick = () =>
+  const closeDetails = () => {
     overlay.classList.remove("open");
+    stopSpeaking();
+  };
+  overlay.onclick = e => {
+    if (e.target === overlay) closeDetails();
+  };
+  document.getElementById("lp-details-close").onclick = closeDetails;
 
   const lpPathContainer = app.querySelector(".lp-path-container");
   const spyContainer = app.querySelector(".lp-scrollspy");
@@ -683,17 +687,13 @@ function openDetails(node, stats, lastTrainText, recommendation) {
     `;
 
     row.querySelector(".lp-word-audio").onclick = () => {
-      const u1 = new SpeechSynthesisUtterance(w.translation);
-      u1.lang = "de-DE";
-      speechSynthesis.speak(u1);
-
-      const u2 = new SpeechSynthesisUtterance(w.word);
-      u2.lang = "en-US";
-      speechSynthesis.speak(u2);
-
-      const u3 = new SpeechSynthesisUtterance(w.example);
-      u3.lang = "en-US";
-      speechSynthesis.speak(u3);
+      const language = getGlobal().language;
+      const foreign = language === "en" ? "en-US" : getLangCodeForLanguage(language);
+      speakSequence([
+        [w.translation, "de-DE"],
+        [w.word, foreign],
+        [w.example, foreign]
+      ]);
     };
 
     wordsTab.appendChild(row);

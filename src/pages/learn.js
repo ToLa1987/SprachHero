@@ -12,6 +12,9 @@ import {
 
 import {
   speakAsync,
+  prepareSpeech,
+  getAudioRun,
+  stopSpeaking,
   getLangCodeForLanguage
 } from "../core/audio.js";
 
@@ -24,7 +27,7 @@ function stopLearningMode() {
   autoRunning = false;
   syncGlobals();
   if (globalAudioAbort) globalAudioAbort();
-  window.speechSynthesis.cancel();
+  stopSpeaking();
   window.currentLearnSessionId = "stopped_" + Math.random();
 }
 
@@ -32,7 +35,7 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
     autoRunning = false;
     if (globalAudioAbort) globalAudioAbort();
-    window.speechSynthesis.cancel();
+    stopSpeaking();
   }
 });
 
@@ -44,7 +47,7 @@ export async function render() {
   const sessionId = window.currentLearnSessionId;
 
   if (window.globalAudioAbort) window.globalAudioAbort();
-  window.speechSynthesis.cancel();
+  stopSpeaking();
   window.autoRunning = false;
 
   const app = document.getElementById("app");
@@ -401,7 +404,7 @@ else if (!isNaN(storedRate) && storedRate >= 0.6 && storedRate <= 1.4) {
 
   function applyFilters() {
     if (globalAudioAbort) globalAudioAbort();
-    window.speechSynthesis.cancel();
+    stopSpeaking();
 
     autoRunning = false;
     syncGlobals();
@@ -451,7 +454,7 @@ else if (!isNaN(storedRate) && storedRate >= 0.6 && storedRate <= 1.4) {
     if (!learningPath || !learningPath.weakestUnit || learningPath.weakestUnit === "-") return;
 
     if (globalAudioAbort) globalAudioAbort();
-    window.speechSynthesis.cancel();
+    stopSpeaking();
 
     autoRunning = false;
     syncGlobals();
@@ -615,8 +618,10 @@ else if (!isNaN(storedRate) && storedRate >= 0.6 && storedRate <= 1.4) {
     if (!w) return;
 
     if (globalAudioAbort) globalAudioAbort();
-    window.speechSynthesis.cancel();
+    stopSpeaking();
 
+    if (langFW === "la") prepareSpeech();
+    const run = getAudioRun();
     const { baseText, baseLang, targetText, targetLang } = getDirectionParts(w);
 
     const index = filtered.indexOf(w);
@@ -626,18 +631,18 @@ else if (!isNaN(storedRate) && storedRate >= 0.6 && storedRate <= 1.4) {
     const targetSpans = row?.targetSpans;
     const exampleSpans = row?.exampleSpans;
 
-    globalAudioAbort = () => window.speechSynthesis.cancel();
+    globalAudioAbort = stopSpeaking;
     syncGlobals();
 
     // BASE
-    if (shouldAbort()) return;
+    if (run !== getAudioRun() || shouldAbort()) return;
 
     await speakAsync(baseText, baseLang, {
       rate: speechRate,
       onBoundary: createBoundaryHandler(baseSpans)
     });
 
-    if (shouldAbort()) return;
+    if (run !== getAudioRun() || shouldAbort()) return;
 
     // TARGET
     await speakAsync(targetText, targetLang, {
@@ -645,7 +650,7 @@ else if (!isNaN(storedRate) && storedRate >= 0.6 && storedRate <= 1.4) {
       onBoundary: createBoundaryHandler(targetSpans)
     });
 
-    if (shouldAbort()) return;
+    if (run !== getAudioRun() || shouldAbort()) return;
 
     // EXAMPLE
     if (autoExampleEnabled && w.example) {
@@ -655,11 +660,11 @@ else if (!isNaN(storedRate) && storedRate >= 0.6 && storedRate <= 1.4) {
       });
     }
 
-    if (shouldAbort()) return;
+    if (run !== getAudioRun() || shouldAbort()) return;
 
     await new Promise(r => setTimeout(r, 800));
 
-    if (shouldAbort()) return;
+    if (run !== getAudioRun() || shouldAbort()) return;
 
     // Fortschritt
     const idx = filtered.indexOf(w);
@@ -797,7 +802,7 @@ else if (!isNaN(storedRate) && storedRate >= 0.6 && storedRate <= 1.4) {
     if (mode !== "manual") return;
 
     if (globalAudioAbort) globalAudioAbort();
-    window.speechSynthesis.cancel();
+    stopSpeaking();
 
     await runManualStep("prev");
   };
@@ -808,7 +813,7 @@ else if (!isNaN(storedRate) && storedRate >= 0.6 && storedRate <= 1.4) {
     // MANUAL
     if (mode === "manual") {
       if (globalAudioAbort) globalAudioAbort();
-      window.speechSynthesis.cancel();
+      stopSpeaking();
       await runManualStep("next");
       return;
     }
@@ -839,7 +844,7 @@ else if (!isNaN(storedRate) && storedRate >= 0.6 && storedRate <= 1.4) {
     toggleBtn.textContent = "Start";
 
     if (globalAudioAbort) globalAudioAbort();
-    window.speechSynthesis.cancel();
+    stopSpeaking();
 
     saveState(false);
     updateButtons();
@@ -959,7 +964,7 @@ else if (!isNaN(storedRate) && storedRate >= 0.6 && storedRate <= 1.4) {
 
   function showFinishedScreen() {
     if (globalAudioAbort) globalAudioAbort();
-    window.speechSynthesis.cancel();
+    stopSpeaking();
 
     autoRunning = false;
     syncGlobals();
@@ -995,7 +1000,7 @@ else if (!isNaN(storedRate) && storedRate >= 0.6 && storedRate <= 1.4) {
 
   finishedRestart.onclick = () => {
     if (globalAudioAbort) globalAudioAbort();
-    window.speechSynthesis.cancel();
+    stopSpeaking();
 
     autoRunning = false;
     syncGlobals();
@@ -1065,6 +1070,11 @@ else if (!isNaN(storedRate) && storedRate >= 0.6 && storedRate <= 1.4) {
     let idx = 0;
 
     return (e) => {
+      if (e.name === "clip") {
+        clearAllHighlights();
+        spans.forEach(span => span.classList.add("highlight-blue"));
+        return;
+      }
       if (e.name !== "word") return;
 
       clearAllHighlights();

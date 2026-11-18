@@ -14,7 +14,7 @@ import {
   getUserProgress
 } from "../core/storage.js";
 
-import { speak } from "../core/audio.js";
+import { getLangCodeForGlobalLanguage, speakSequence } from "../core/audio.js";
 
 function safe(id, root = document) {
   return root.getElementById ? root.getElementById(id) : root.querySelector(`#${id}`);
@@ -64,8 +64,8 @@ function fmt(sec) { const m = Math.floor(sec / 60); const s = sec % 60; return `
 function fmtHM(sec) { const h = Math.floor(sec / 3600); const m = Math.floor((sec % 3600) / 60); return `${h}h ${m}m`; }
 
 function speakWordAndExampleDash(word, example) {
-  speak(word);
-  if (example) setTimeout(() => speak(example), 1200);
+  const lang = getLangCodeForGlobalLanguage();
+  speakSequence([[word, lang], [example, lang]]);
 }
 
 // ---------------------------------------------------------

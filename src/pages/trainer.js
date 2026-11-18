@@ -19,7 +19,13 @@ import {
 } from "../core/storage.js";
 
 import { updateQuestProgress } from "../core/storage.js";
-import { speakAsync, getLangCodeForLanguage } from "../core/audio.js";
+import {
+  speakAsync,
+  getLangCodeForLanguage,
+  getAudioRun,
+  prepareSpeech,
+  stopSpeaking
+} from "../core/audio.js";
 import { updateXpDisplay, computeDifficultyScore } from "../core/utils.js";
 import { getLastOpenedStory } from "../story/storyEngine.js";
 import { STORIES } from "../story/storyData.js";
@@ -720,6 +726,7 @@ export async function render() {
   }
 
   function showWord() {
+    stopSpeaking();
     const mode = modeSelectEl.value;
 
     showBtn.textContent = "Lösung anzeigen";
@@ -880,6 +887,10 @@ export async function render() {
 
     return event => {
       if (!spans.length) return;
+      if (event?.name === "clip") {
+        spans.forEach(span => span.classList.add("highlight-blue"));
+        return;
+      }
       if (event?.name && event.name !== "word") return;
 
       const charIndex = Number(event?.charIndex);
@@ -911,13 +922,14 @@ async function speakWordAndExample(w) {
   const runId = ++trainerSpeechRunId;
 
   // Vorherige Wiedergabe beenden
+  stopSpeaking();
+  if (lang === "la") prepareSpeech();
+  const audioRun = getAudioRun();
   if ("speechSynthesis" in window) {
-    window.speechSynthesis.cancel();
-
     // Safari auf dem iPhone etwas Zeit zum Beenden geben
     await new Promise(resolve => setTimeout(resolve, 200));
 
-    if (runId !== trainerSpeechRunId) return;
+    if (runId !== trainerSpeechRunId || audioRun !== getAudioRun()) return;
   }
 
   const direction = directionSelectEl.value;
@@ -976,7 +988,7 @@ async function speakWordAndExample(w) {
     });
   }
 
-  if (runId !== trainerSpeechRunId) return;
+  if (runId !== trainerSpeechRunId || audioRun !== getAudioRun()) return;
 
   // Linke Markierung entfernen, zur Übersetzung wechseln
   clearHighlights();
@@ -990,7 +1002,7 @@ async function speakWordAndExample(w) {
     });
   }
 
-  if (runId !== trainerSpeechRunId) return;
+  if (runId !== trainerSpeechRunId || audioRun !== getAudioRun()) return;
 
   // Übersetzungsmarkierung entfernen, zum Beispiel wechseln
   clearHighlights();

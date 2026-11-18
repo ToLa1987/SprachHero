@@ -1,3 +1,5 @@
+import { stopSpeaking } from "./audio.js";
+
 // =========================================================
 // navigation.js – SprachHero V10.1 (Fix für doppelte Navigation)
 // =========================================================
@@ -11,7 +13,7 @@ export function navigate(page) {
 
     // Learn-Modus stoppen
     if (window.globalAudioAbort) window.globalAudioAbort();
-    if (window.speechSynthesis) window.speechSynthesis.cancel();
+    stopSpeaking();
     window.autoRunning = false;
     clearTimeout(window.autoTimer);
     window.currentLearnSessionId = "stopped_" + Math.random();

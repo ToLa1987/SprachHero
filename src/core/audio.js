@@ -1,37 +1,93 @@
 
 import { getGlobal } from "./storage.js";
+import latinClips from "./latin-audio.js";
+
+let audioContext;
+let audioRun = 0;
+const activeSpeech = new Set();
+
+export function prepareSpeech() {
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextClass) return;
+    try {
+        audioContext ??= new AudioContextClass();
+        if (audioContext.state !== "running") return audioContext.resume().catch(() => {});
+    } catch (error) {
+        console.warn("Audio konnte nicht vorbereitet werden:", error);
+    }
+}
+
+export function getAudioRun() {
+    return audioRun;
+}
+
+async function playLatinClip(filename, options) {
+    if (!audioContext || audioContext.state !== "running") return false;
+
+    const controller = new AbortController();
+    let source;
+    let gain;
+    let finishPlayback;
+    const cancel = () => {
+        controller.abort();
+        if (finishPlayback) {
+            source.stop();
+            finishPlayback();
+        }
+    };
+    activeSpeech.add(cancel);
+
+    try {
+        const url = new URL("../../assets/audio/latin/" + filename, import.meta.url);
+        const response = await fetch(url, { signal: controller.signal });
+        if (!response.ok) return false;
+        const buffer = await audioContext.decodeAudioData(await response.arrayBuffer());
+        if (controller.signal.aborted) return true;
+
+        source = audioContext.createBufferSource();
+        gain = audioContext.createGain();
+        source.buffer = buffer;
+        source.playbackRate.value = options.rate ?? 1;
+        gain.gain.value = options.volume ?? 1;
+        source.connect(gain).connect(audioContext.destination);
+
+        await new Promise(resolve => {
+            source.onended = resolve;
+            source.start();
+            finishPlayback = resolve;
+            options.onBoundary?.({ name: "clip" });
+        });
+        return true;
+    } catch (error) {
+        if (controller.signal.aborted) return true;
+        console.warn("Latein-Audio konnte nicht abgespielt werden:", error);
+        return false;
+    } finally {
+        activeSpeech.delete(cancel);
+        source?.disconnect();
+        gain?.disconnect();
+    }
+}
+
+export async function speakSequence(parts) {
+    stopSpeaking();
+    if (parts.some(([, lang]) => lang === "la")) prepareSpeech();
+    const run = getAudioRun();
+    for (const [text, lang] of parts) {
+        if (run !== getAudioRun()) return;
+        await speakAsync(text, lang);
+    }
+}
 
 let voices = [];
 let voicesInitialized = false;
-
-// =========================================================
-// LATEIN – VORLESETEXT VORBEREITEN
-// =========================================================
-
-// Nur den Vorlesetext verändern, niemals die gespeicherte Vokabel.
-// Keine künstlichen Vokale oder unsichtbaren Zeichen hinzufügen.
-
-function latinLengthFix(text) {
-    return String(text || "")
-        .normalize("NFC")
-        .replace(/[āĀ]/g, "a")
-        .replace(/[ēĒ]/g, "e")
-        .replace(/[īĪ]/g, "i")
-        .replace(/[ōŌ]/g, "o")
-        .replace(/[ūŪ]/g, "u")
-        .replace(/[ȳȲ]/g, "y");
-}
-
-// =========================================================
-// SPRACHCODES
-// =========================================================
 
 export function getLangCodeForLanguage(lang) {
     const languageCodes = {
         en: "en-GB",
         pt: "pt-PT",
         fr: "fr-FR",
-        la: "de-DE",
+        la: "la",
         es: "es-ES",
         it: "it-IT",
         ru: "ru-RU",
@@ -341,50 +397,123 @@ export function getBestVoice(langCode) {
 // SPRECHEN
 // =========================================================
 
-export function speakAsync(text, lang, options = {}) {
+const ENGLISH_SPEECH_EXPANSIONS = {
+    sth: "something",
+    sb: "somebody",
+    smth: "something",
+    smb: "somebody",
+    pl: "plural",
+    "e.g": "for example",
+    "i.e": "that is",
+    etc: "and so on",
+    mr: "Mister",
+    mrs: "Missus",
+    ms: "Miz",
+    dr: "Doctor"
+};
+
+const ENGLISH_SPEECH_ABBREVIATIONS =
+    /\b(?:sth|sb|smth|smb)\b\.?|\b(?:pl|etc|e\.g|i\.e)\.(?!\w)|\b(?:Mr|Mrs|Ms|Dr)\b\.?|\b[ap]\.m\.(?!\w)|\b(?:AM|PM|TV|DVD|PE|RE|ICT|UK|USA|AD|BC|VAR|DLR|TTS)\b/gi;
+
+function prepareEnglishSpeech(text, onBoundary) {
+    const replacements = [];
+    let offset = 0;
+    const spoken = text.replace(ENGLISH_SPEECH_ABBREVIATIONS, (match, index) => {
+        const abbreviation = match.replace(/\.$/, "");
+        const key = abbreviation.toLowerCase();
+        const fullWord = ENGLISH_SPEECH_EXPANSIONS[key];
+        if (!fullWord && !abbreviation.includes(".") && match !== match.toUpperCase()) {
+            return match;
+        }
+        const expanded = fullWord ?? abbreviation.replace(/\./g, "").toUpperCase().split("").join(" ");
+
+        const start = index + offset;
+        offset += expanded.length - match.length;
+        replacements.push({ start, end: start + expanded.length, index, offset });
+        return expanded;
+    });
+
+    if (!replacements.length || typeof onBoundary !== "function") {
+        return { spoken, onBoundary };
+    }
+
+    let lastReplacement;
+    return {
+        spoken,
+        onBoundary(event) {
+            if (event.name !== "word") {
+                onBoundary(event);
+                return;
+            }
+
+            let charIndex = event.charIndex;
+            for (const replacement of replacements) {
+                if (event.charIndex < replacement.start) break;
+                if (event.charIndex < replacement.end) {
+                    if (lastReplacement === replacement) return;
+                    lastReplacement = replacement;
+                    charIndex = replacement.index;
+                    break;
+                }
+                charIndex = event.charIndex - replacement.offset;
+            }
+            onBoundary({ name: event.name, charIndex });
+        }
+    };
+}
+
+export async function speakAsync(text, lang, options = {}) {
+    if (typeof text !== "string" || !text.trim()) return;
+    const language = lang || getLangCodeForGlobalLanguage();
+    const isLatin = normalizeLanguage(language).split("-")[0] === "la";
+    if (isLatin) {
+        const ready = prepareSpeech();
+        const run = getAudioRun();
+        const filename = latinClips.get(text.trim().normalize("NFC"));
+        if (filename && ready) {
+            // Safari can leave resume() pending while waiting for a user gesture.
+            let timeout;
+            await Promise.race([
+                ready,
+                new Promise(resolve => { timeout = setTimeout(resolve, 350); })
+            ]);
+            clearTimeout(timeout);
+        }
+        if (run !== getAudioRun()) return;
+        if (filename && await playLatinClip(filename, options)) return;
+        if (run !== getAudioRun()) return;
+    }
+
     return new Promise(resolve => {
-        if (
-            !("speechSynthesis" in window) ||
-            typeof text !== "string" ||
-            !text.trim()
-        ) {
+        if (!("speechSynthesis" in window)) {
             resolve();
             return;
         }
 
         initVoices();
 
-        const settings = getGlobal();
-        const utter = new SpeechSynthesisUtterance(text);
-
-        utter.lang = lang || getLangCodeForGlobalLanguage();
-
-        const isLatin =
-            settings?.language === "la" &&
-            utter.lang.toLowerCase() === "de-de";
-
-        if (isLatin) {
-            utter.text = latinLengthFix(text);
+        const voice = getBestVoice(language);
+        // Latin must not fall through to an unrelated browser voice.
+        if (isLatin && !voice) {
+            resolve();
+            return;
         }
 
+        const speech = normalizeLanguage(language).split("-")[0] === "en"
+            ? prepareEnglishSpeech(text, options.onBoundary)
+            : { spoken: text, onBoundary: options.onBoundary };
+        const utter = new SpeechSynthesisUtterance(speech.spoken);
+        utter.lang = language;
         utter.rate = options.rate ?? 1.0;
         utter.pitch = options.pitch ?? 1.0;
         utter.volume = options.volume ?? 1.0;
-
-        if (isLatin) {
-            // Langsamer sprechen, aber Tonhöhe nicht künstlich absenken.
-            utter.rate = Math.min(utter.rate, 0.95);
-            utter.pitch = 1.0;
-        }
-
-        const voice = getBestVoice(utter.lang);
 
         if (voice) {
             utter.voice = voice;
         }
 
-        if (typeof options.onBoundary === "function") {
-            utter.onboundary = options.onBoundary;
+        if (typeof speech.onBoundary === "function") {
+            utter.onboundary = speech.onBoundary;
         }
 
         let finished = false;
@@ -393,12 +522,15 @@ export function speakAsync(text, lang, options = {}) {
             if (finished) return;
 
             finished = true;
+            activeSpeech.delete(finish);
             utter.onend = null;
             utter.onerror = null;
+            utter.onboundary = null;
 
             resolve();
         };
 
+        activeSpeech.add(finish);
         utter.onend = finish;
         utter.onerror = finish;
 
@@ -437,6 +569,8 @@ export function speak(text, lang, options = {}) {
 // =========================================================
 
 export function stopSpeaking() {
+    audioRun += 1;
+    for (const cancel of activeSpeech) cancel();
     if ("speechSynthesis" in window) {
         window.speechSynthesis.cancel();
     }
