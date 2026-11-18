@@ -3,10 +3,29 @@ import { getGlobal } from "./storage.js";
 import latinClips from "./latin-audio.js";
 
 let audioContext;
+let mediaPlayer;
+let mediaReady;
 let audioRun = 0;
 const activeSpeech = new Set();
+// A short silent PCM clip unlocks the same media element used for Latin.
+const SILENT_AUDIO = "data:audio/wav;base64,UklGRjQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YRAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
 export function prepareSpeech() {
+    if (getPlatform() === "ios") {
+        try {
+            if (navigator.audioSession && navigator.audioSession.type !== "playback") {
+                navigator.audioSession.type = "playback";
+            }
+        } catch (error) {
+            console.debug("AudioSession konnte nicht konfiguriert werden:", error);
+        }
+        if (!mediaReady) {
+            mediaPlayer ??= new Audio();
+            mediaPlayer.src = SILENT_AUDIO;
+            mediaReady = mediaPlayer.play().catch(() => { mediaReady = null; });
+        }
+        return mediaReady;
+    }
     const AudioContextClass = window.AudioContext || window.webkitAudioContext;
     if (!AudioContextClass) return;
     try {
@@ -21,7 +40,63 @@ export function getAudioRun() {
     return audioRun;
 }
 
+async function playLatinMedia(url, options) {
+    if (!mediaPlayer) return false;
+    const controller = new AbortController();
+    let finish;
+    let objectUrl;
+    const cancel = () => {
+        controller.abort();
+        finish?.(true);
+    };
+    activeSpeech.add(cancel);
+
+    try {
+        const response = await fetch(url, { signal: controller.signal });
+        if (!response.ok) return false;
+        const clip = await response.blob();
+        if (controller.signal.aborted) return true;
+
+        objectUrl = URL.createObjectURL(clip);
+        return await new Promise(resolve => {
+            let startTimeout;
+            finish = played => {
+                clearTimeout(startTimeout);
+                mediaPlayer.onended = null;
+                mediaPlayer.onerror = null;
+                mediaPlayer.pause();
+                mediaPlayer.removeAttribute("src");
+                resolve(played);
+            };
+            mediaPlayer.onended = () => finish(true);
+            mediaPlayer.onerror = () => finish(false);
+            mediaPlayer.src = objectUrl;
+            mediaPlayer.playbackRate = options.rate ?? 1;
+            mediaPlayer.volume = options.volume ?? 1;
+            startTimeout = setTimeout(() => finish(false), 4000);
+            mediaPlayer.play().then(() => {
+                if (controller.signal.aborted || mediaPlayer.src !== objectUrl) return;
+                clearTimeout(startTimeout);
+                options.onBoundary?.({ name: "clip" });
+            }, () => {
+                if (mediaPlayer.src !== objectUrl) return;
+                mediaReady = null;
+                finish(false);
+            });
+        });
+    } catch (error) {
+        if (controller.signal.aborted) return true;
+        console.warn("Latein-Audio konnte nicht abgespielt werden:", error);
+        return false;
+    } finally {
+        activeSpeech.delete(cancel);
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
+    }
+}
+
 async function playLatinClip(filename, options) {
+    const url = new URL("../../assets/audio/latin/" + filename, import.meta.url);
+    if (getPlatform() === "ios") return playLatinMedia(url, options);
     if (!audioContext || audioContext.state !== "running") return false;
 
     const controller = new AbortController();
@@ -38,7 +113,6 @@ async function playLatinClip(filename, options) {
     activeSpeech.add(cancel);
 
     try {
-        const url = new URL("../../assets/audio/latin/" + filename, import.meta.url);
         const response = await fetch(url, { signal: controller.signal });
         if (!response.ok) return false;
         const buffer = await audioContext.decodeAudioData(await response.arrayBuffer());
@@ -470,7 +544,7 @@ export async function speakAsync(text, lang, options = {}) {
         const ready = prepareSpeech();
         const run = getAudioRun();
         const filename = latinClips.get(text.trim().normalize("NFC"));
-        if (filename && ready) {
+        if (filename && ready && getPlatform() !== "ios") {
             // Safari can leave resume() pending while waiting for a user gesture.
             let timeout;
             await Promise.race([
@@ -517,15 +591,18 @@ export async function speakAsync(text, lang, options = {}) {
         }
 
         let finished = false;
+        let speechStartTimeout;
 
         const finish = () => {
             if (finished) return;
 
             finished = true;
+            clearTimeout(speechStartTimeout);
             activeSpeech.delete(finish);
             utter.onend = null;
             utter.onerror = null;
             utter.onboundary = null;
+            utter.onstart = null;
 
             resolve();
         };
@@ -533,6 +610,11 @@ export async function speakAsync(text, lang, options = {}) {
         activeSpeech.add(finish);
         utter.onend = finish;
         utter.onerror = finish;
+        if (getPlatform() === "ios") {
+            // Continue the sequence if Safari drops an utterance without an event.
+            utter.onstart = () => clearTimeout(speechStartTimeout);
+            speechStartTimeout = setTimeout(finish, 3500);
+        }
 
         console.info("[SprachHero Audio]", {
             platform: getPlatform(),

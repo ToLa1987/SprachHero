@@ -925,12 +925,6 @@ async function speakWordAndExample(w) {
   stopSpeaking();
   if (lang === "la") prepareSpeech();
   const audioRun = getAudioRun();
-  if ("speechSynthesis" in window) {
-    // Safari auf dem iPhone etwas Zeit zum Beenden geben
-    await new Promise(resolve => setTimeout(resolve, 200));
-
-    if (runId !== trainerSpeechRunId || audioRun !== getAudioRun()) return;
-  }
 
   const direction = directionSelectEl.value;
 
