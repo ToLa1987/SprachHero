@@ -6,9 +6,6 @@
    UTF-8, Semikolon, Anführungszeichen und BOM unterstützt
    ========================================================= */
 
-const BASE_URL =
-  "https://tola1987.github.io/SprachHero/data";
-
 const SUPPORTED_LANGUAGES = [
   "en", "es", "fr", "it", "la", "pt", "ru"
 ];
@@ -198,40 +195,7 @@ function saveCachedWords(lang, words) {
   }
 }
 
-/* =========================================================
-   GITHUB CSV LADEN
-   ========================================================= */
-
-async function fetchGitHubWords(lang) {
-  const url =
-    `${BASE_URL}/sprachhero_${lang}.csv?v=${Date.now()}`;
-
-  const response = await fetch(url, {
-    cache: "no-store"
-  });
-
-  if (!response.ok) {
-    throw new Error(
-      `GitHub CSV nicht erreichbar: HTTP ${response.status}`
-    );
-  }
-
-  const text = await response.text();
-  const words = parseWords(text);
-
-  console.info(
-    `[SprachHero] ${lang}: ${words.length} Vokabeln von GitHub geladen.`
-  );
-
-  return words;
-}
-
-/* =========================================================
-   LOKALE CSV ALS ZWEITER VERSUCH
-   Nützlich für lokale Entwicklung.
-   ========================================================= */
-
-async function fetchLocalWords(lang) {
+async function fetchDeployedWords(lang) {
   const url = new URL(
     `data/sprachhero_${lang}.csv`,
     document.baseURI
@@ -243,7 +207,7 @@ async function fetchLocalWords(lang) {
 
   if (!response.ok) {
     throw new Error(
-      `Lokale CSV nicht erreichbar: HTTP ${response.status}`
+      `Vokabeldatei nicht erreichbar: HTTP ${response.status}`
     );
   }
 
@@ -253,9 +217,8 @@ async function fetchLocalWords(lang) {
 /* =========================================================
    ÖFFENTLICHE FUNKTION
    Reihenfolge:
-   1. Aktuelle GitHub CSV
-   2. Lokale CSV (Entwicklung)
-   3. Cache als Offline-Fallback
+   1. Vokabeldatei der aktuellen App
+   2. Cache als Offline-Fallback
 
    Alte manuell gespeicherte Vokabellisten werden bewusst
    NICHT mehr verwendet.
@@ -269,23 +232,9 @@ export async function loadWords(lang) {
     return [];
   }
 
-  // 1. GitHub hat immer Vorrang.
+  // Zuerst die Vokabeldatei der aktuellen App laden.
   try {
-    const words = await fetchGitHubWords(lang);
-
-    saveCachedWords(lang, words);
-
-    return words;
-  } catch (githubError) {
-    console.warn(
-      `[SprachHero] GitHub für ${lang} nicht verfügbar:`,
-      githubError
-    );
-  }
-
-  // 2. Lokale CSV versuchen.
-  try {
-    const words = await fetchLocalWords(lang);
+    const words = await fetchDeployedWords(lang);
 
     saveCachedWords(lang, words);
 
