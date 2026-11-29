@@ -12,6 +12,7 @@ import {
 } from "../core/storage.js";
 
 import { updateXpDisplay } from "../core/utils.js";
+import { createDeviceBackupPanel } from "../core/device-backup.js";
 import { navigate } from "../core/navigation.js";
 
 // =========================================================
@@ -173,6 +174,7 @@ export function render() {
   }
 
   card.appendChild(userList);
+  card.appendChild(createDeviceBackupPanel());
 
   // Profil anlegen
   const hr = document.createElement("hr");
