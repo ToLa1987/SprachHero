@@ -1,5 +1,6 @@
-
-const CACHE_NAME = "sprachhero-cache-v21";
+﻿
+const isPrivate = typeof PRIVATE_ACCESS !== "undefined" && PRIVATE_ACCESS;
+const CACHE_NAME = isPrivate ? "sprachhero-cache-private-v1" : "sprachhero-cache-v22";
 const APP_BASE_URL = new URL("./", self.registration.scope);
 
 const FILES_TO_CACHE = [
@@ -8,6 +9,7 @@ const FILES_TO_CACHE = [
   "manifest.json",
   "app.js",
   "src/core/audio.js",
+  "src/core/device-backup.js",
   "src/core/latin-audio.js",
   "src/core/navigation.js",
   "src/core/storage.js",
@@ -131,6 +133,13 @@ self.addEventListener("fetch", event => {
     return;
   }
 
+  if (isPrivate) {
+    if (!requestUrl.pathname.startsWith("/__access/")) {
+      event.respondWith(fetchPrivateAsset(request));
+    }
+    return;
+  }
+
   const latinAudioPath = new URL("assets/audio/latin/", APP_BASE_URL).pathname;
   if (requestUrl.pathname.startsWith(latinAudioPath)) {
     event.respondWith((async () => {
@@ -194,3 +203,25 @@ self.addEventListener("fetch", event => {
     })()
   );
 });
+
+
+async function fetchPrivateAsset(request) {
+  const cache = await caches.open(CACHE_NAME);
+  let response;
+  try {
+    response = await fetch(new Request(request, { cache: "no-store" }));
+  } catch {
+    return (await cache.match(request)) || Response.error();
+  }
+
+  if (response.status === 401) {
+    await caches.delete(CACHE_NAME);
+  } else if (response.status === 200 && response.headers.get("X-SprachHero-Private-Asset") === "1") {
+    try {
+      await cache.put(request, response.clone());
+    } catch {
+      // Das Netzwerk bleibt auch bei vollem Offline-Speicher nutzbar.
+    }
+  }
+  return response;
+}
